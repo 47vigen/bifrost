@@ -173,6 +173,7 @@ type SearchFilters struct {
 	// detect-only match in guardrail_debug. Several values are OR-ed together.
 	GuardrailOutcomes []string          `json:"guardrail_outcomes,omitempty"`
 	ContentSearch     string            `json:"content_search,omitempty"`
+	NoContent         bool              `json:"-"`                          // Omit request and response content from list rows.
 	MetadataFilters   MetadataFilterMap `json:"metadata_filters,omitempty"` // metadata key to accepted values: any value per key, every key
 	// RankingLimit caps the number of rows returned by the ranking queries
 	// (GetModelRankings / GetUserRankings / GetDimensionRankings). nil means

@@ -803,6 +803,6 @@ func BenchmarkLogListSelectColumns(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		store.listSelectColumns()
+		store.listSelectColumns(false)
 	}
 }

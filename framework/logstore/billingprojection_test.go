@@ -39,7 +39,7 @@ func newProjectionTestStore(t *testing.T) *RDBLogStore {
 }
 
 func TestListProjectionExcludesOutputPayloadBlobs(t *testing.T) {
-	cols := newProjectionTestStore(t).listSelectColumns()
+	cols := newProjectionTestStore(t).listSelectColumns(false)
 	for blob := range billingPayloadColumns {
 		if containsColumn(cols, blob) {
 			t.Fatalf("listSelectColumns must not select %q: it serves /api/logs, where unbounded "+
@@ -53,7 +53,7 @@ func TestListProjectionExcludesOutputPayloadBlobs(t *testing.T) {
 // DeserializeFields, and has_object / content_hidden decide whether a row can be
 // hydrated at all. They are cheap scalars, so the list path carries them too.
 func TestListProjectionIncludesBillingScalars(t *testing.T) {
-	cols := newProjectionTestStore(t).listSelectColumns()
+	cols := newProjectionTestStore(t).listSelectColumns(false)
 	for _, scalar := range []string{
 		"cached_read_tokens",
 		"has_object",
@@ -66,6 +66,61 @@ func TestListProjectionIncludesBillingScalars(t *testing.T) {
 			t.Fatalf("listSelectColumns is missing %q; cost recomputation cannot see it", scalar)
 		}
 	}
+}
+
+func TestSearchLogsWithoutContent(t *testing.T) {
+	store := newProjectionTestStore(t)
+	ctx := t.Context()
+	t.Cleanup(func() { require.NoError(t, store.Close(context.Background())) })
+
+	last := `{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}`
+	history := `[{"role":"user","content":"first"},` + last + `]`
+	metadata := `{"source":"test"}`
+	entry := Log{
+		ID: "log", Timestamp: time.Now().UTC(), Object: "chat.completion", Provider: "test", Model: "m",
+		Status: "error", Latency: new(12.0), Cost: new(0.5), Metadata: &metadata, StopReason: new("content_filter"),
+		TokenUsage:   `{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}`,
+		ErrorDetails: `{"status_code":400,"error":{"type":"guardrail_intervention","message":"blocked"}}`,
+		InputHistory: history, ResponsesInputHistory: history, SpeechInput: `{}`, TranscriptionInput: `{}`,
+		ImageGenerationInput: `{}`, VideoGenerationInput: `{}`, ContentSummary: "searchable preview",
+	}
+	require.NoError(t, store.db.Create(&entry).Error)
+
+	full, err := store.SearchLogs(ctx, SearchFilters{ContentSearch: "searchable"}, PaginationOptions{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, full.Logs, 1)
+	row := full.Logs[0]
+	require.True(t, row.InputHistory == `[`+last+`]`, "default list must keep the large last message")
+	require.True(t, row.ResponsesInputHistory == `[`+last+`]`, "default list must keep the last responses message")
+	require.Equal(t, "searchable preview", row.ContentSummary)
+	require.Equal(t, `{}`, row.SpeechInput)
+	require.Equal(t, `{}`, row.TranscriptionInput)
+	require.Equal(t, `{}`, row.ImageGenerationInput)
+	require.Equal(t, `{}`, row.VideoGenerationInput)
+
+	lean, err := store.SearchLogs(ctx, SearchFilters{ContentSearch: "searchable", NoContent: true}, PaginationOptions{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, lean.Logs, 1)
+	require.Equal(t, full.Pagination.TotalCount, lean.Pagination.TotalCount)
+	got := lean.Logs[0]
+	require.True(t, got.InputHistory == "" && got.InputHistoryParsed == nil, "no-content list must omit the large input")
+	require.True(t, got.ResponsesInputHistory == "" && got.ResponsesInputHistoryParsed == nil, "no-content list must omit responses input")
+	require.Empty(t, got.OutputMessage)
+	require.Empty(t, got.SpeechInput)
+	require.Empty(t, got.TranscriptionInput)
+	require.Empty(t, got.ImageGenerationInput)
+	require.Empty(t, got.VideoGenerationInput)
+	require.Empty(t, got.ContentSummary)
+	require.Equal(t, row.ID, got.ID)
+	require.Equal(t, row.Status, got.Status)
+	require.Equal(t, entry.StopReason, row.StopReason)
+	require.Equal(t, entry.StopReason, got.StopReason)
+	require.Equal(t, row.Latency, got.Latency)
+	require.Equal(t, row.Cost, got.Cost)
+	require.Equal(t, row.Metadata, got.Metadata)
+	require.Equal(t, row.TokenUsage, got.TokenUsage)
+	require.NotEmpty(t, got.ErrorDetails)
+	require.Equal(t, row.ErrorDetails, got.ErrorDetails)
 }
 
 func TestBillingProjectionSelectsEveryPricingInput(t *testing.T) {

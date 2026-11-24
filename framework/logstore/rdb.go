@@ -1194,7 +1194,7 @@ func (s *RDBLogStore) bulkUpdateCostPostgres(ctx context.Context, updates map[st
 
 // SearchLogs searches for logs in the database without calculating statistics.
 func (s *RDBLogStore) SearchLogs(ctx context.Context, filters SearchFilters, pagination PaginationOptions) (*SearchResult, error) {
-	return s.searchLogs(ctx, filters, pagination, s.listSelectColumns())
+	return s.searchLogs(ctx, filters, pagination, s.listSelectColumns(filters.NoContent))
 }
 
 // SearchLogsForBilling searches with the billing projection.
@@ -1608,7 +1608,7 @@ func (s *RDBLogStore) GetSessionLogs(ctx context.Context, sessionID string, pagi
 		dataQuery := baseQuery.Session(&gorm.Session{}).
 			WithContext(gCtx).
 			Order(orderClause).
-			Select(s.listSelectColumns()).
+			Select(s.listSelectColumns(false)).
 			Limit(limit)
 		if pagination.Offset > 0 {
 			dataQuery = dataQuery.Offset(pagination.Offset)
@@ -1730,7 +1730,7 @@ func normalizeAggregateTimestamp(value any) string {
 //
 // Realtime turn rows are kept intact because the logs table renders them as a
 // combined Tool/User/Assistant summary and needs the full turn context.
-func (s *RDBLogStore) listSelectColumns() string {
+func (s *RDBLogStore) listSelectColumns(noContent bool) string {
 	baseCols := strings.Join([]string{
 		"id", "parent_request_id", "timestamp", "object_type", "is_passthrough", "provider", "model", "alias",
 		"canonical_model_name", "alias_model_family", "server_side_fallback_model", "served_model",
@@ -1745,14 +1745,12 @@ func (s *RDBLogStore) listSelectColumns() string {
 		"team_ids", "team_names", "customer_ids", "customer_names", "business_unit_ids", "business_unit_names",
 		"project_id", "project_name",
 		"user_agent", "app", "client_ip",
-		"speech_input", "transcription_input", "image_generation_input", "video_generation_input",
 		// error_details is intentionally excluded from the list select: for status=error
 		// rows it can carry the provider's full (unbounded) error payload, and 25+ such
 		// rows can push the /api/logs response past Cloud Run's 32MB body limit (500s).
 		// The full error is still served by the detail endpoint (GetLog / GET /api/logs/{id}).
 		// Only guardrail blocks, whose errors are bounded, are listed (see below).
 		"latency", "upstream_latency", "overhead_latency", "token_usage", "cost", "status", "stream", "stop_reason",
-		fmt.Sprintf("substr(content_summary, 1, %d) AS content_summary", MaxContentSummaryBytes),
 		"metadata", "cache_debug",
 		"batch_debug",
 		// video_debug tells a settled video's aggregate cost row apart from the
@@ -1781,6 +1779,12 @@ func (s *RDBLogStore) listSelectColumns() string {
 			typeExpr, guardrailInterventionErrorType)
 	}
 	baseCols += ", " + guardrailErrorExpr
+	if noContent {
+		return baseCols + `, NULL AS input_history, NULL AS responses_input_history, NULL AS output_message,
+			NULL AS speech_input, NULL AS transcription_input, NULL AS image_generation_input,
+			NULL AS video_generation_input, NULL AS content_summary`
+	}
+	baseCols += fmt.Sprintf(", speech_input, transcription_input, image_generation_input, video_generation_input, substr(content_summary, 1, %d) AS content_summary", MaxContentSummaryBytes)
 
 	var inputHistoryExpr, responsesInputExpr, outputMessageExpr string
 	switch s.db.Dialector.Name() {
