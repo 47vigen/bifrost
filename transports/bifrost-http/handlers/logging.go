@@ -715,7 +715,7 @@ func (h *LoggingHandler) getLogSessionSummaryByID(ctx *fasthttp.RequestCtx) {
 // getLogs handles GET /api/logs - Get logs with filtering, search, and pagination via query parameters
 func (h *LoggingHandler) getLogs(ctx *fasthttp.RequestCtx) {
 	// Parse query parameters into filters
-	filters := &logstore.SearchFilters{}
+	filters := &logstore.SearchFilters{NoContent: string(ctx.QueryArgs().Peek("content")) == "false"}
 	pagination := &logstore.PaginationOptions{}
 
 	// Extract filters from query parameters

@@ -268,6 +268,30 @@ func TestLogsRoutesCarryTheTopicFilter(t *testing.T) {
 	}
 }
 
+func TestLogsRouteContentOption(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        bool
+	}{
+		{name: "absent"},
+		{name: "true", value: "true"},
+		{name: "false", value: "false", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := &topicFilterLogManager{}
+			h := &LoggingHandler{logManager: mgr, redactedKeysManager: noRedactedKeys{}, config: &lib.Config{ClientConfig: &configstore.ClientConfig{}}}
+			ctx := &fasthttp.RequestCtx{}
+			if tc.value != "" {
+				ctx.QueryArgs().Set("content", tc.value)
+			}
+			h.getLogs(ctx)
+			require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode())
+			require.NotNil(t, mgr.searched)
+			require.Equal(t, tc.want, mgr.searched.NoContent)
+		})
+	}
+}
+
 // TestLogsRoutesRejectTopicIDsNamingNoTopic checks a topic_ids that parses to
 // no id is refused before the store is queried. Read as absent, it widened the
 // rows, stats and histograms to every topic.

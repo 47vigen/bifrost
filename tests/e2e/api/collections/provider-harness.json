@@ -178853,6 +178853,35 @@
           }
         },
         {
+          "name": "openai gpt-4o-mini logs-null-sort: metadata-only list omits content",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('metadata-only list preserves the seeded log without its content', function () {",
+                  "  pm.expect(pm.response.code, pm.response.text()).to.equal(200);",
+                  "  var id = JSON.parse(pm.collectionVariables.get('logsNullSortIds'))[0];",
+                  "  var row = pm.response.json().logs.find(function (log) { return log.id === id; });",
+                  "  pm.expect(row, 'priced seed is in the result').to.be.an('object');",
+                  "  pm.expect(row.status).to.equal('success');",
+                  "  pm.expect(row.cost).to.be.a('number');",
+                  "  ['input_history', 'responses_input_history', 'output_message', 'speech_input', 'transcription_input', 'image_generation_input', 'video_generation_input', 'content_summary'].forEach(function (field) {",
+                  "    pm.expect(row[field] == null, field + ' must not carry content').to.equal(true);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/logs?session_id={{logsNullSortSession}}&content=false&limit=10"
+          }
+        },
+        {
           "name": "openai logs-null-sort cleanup: delete both seeded logs",
           "event": [
             {
