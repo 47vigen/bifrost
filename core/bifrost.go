@@ -7146,7 +7146,7 @@ var errAllKeysFiltered = errors.New("all eligible keys are temporarily suppresse
 // since a key rate-limited earlier may have quota again, and usedKeyIDs is cleared for it. It
 // returns errAllKeysFiltered when live keys remain but the filter suppressed all of them, and
 // errAllKeysDead when none is live.
-func (bifrost *Bifrost) pickFromRotatingPool(ctx *schemas.BifrostContext, pool []schemas.Key, provider schemas.ModelProvider, model string, usedKeyIDs, deadKeyIDs map[string]bool) (schemas.Key, error) {
+func (bifrost *Bifrost) pickFromRotatingPool(ctx *schemas.BifrostContext, pool []schemas.Key, provider schemas.ModelProvider, model string, usedKeyIDs, deadKeyIDs map[string]bool, strategy string) (schemas.Key, error) {
 	available := make([]schemas.Key, 0, len(pool))
 	for _, k := range pool {
 		if deadKeyIDs[k.ID] || usedKeyIDs[k.ID] {
@@ -7190,7 +7190,18 @@ func (bifrost *Bifrost) pickFromRotatingPool(ctx *schemas.BifrostContext, pool [
 			delete(usedKeyIDs, id)
 		}
 	}
-	return bifrost.keySelector(ctx, available, provider, model)
+	sel := bifrost.keySelector
+	if s, ok := keyselectors.ForStrategy(strategy); ok {
+		sel = s
+	}
+	key, err := sel(ctx, available, provider, model)
+	if err != nil {
+		return schemas.Key{}, err
+	}
+	if keyselectors.NeedsStarts(strategy) {
+		keyselectors.RecordStart(key.ID)
+	}
+	return key, nil
 }
 
 // executeRequestWithRetries is a generic function that handles common request processing logic.
@@ -8439,6 +8450,10 @@ func (bifrost *Bifrost) requestWorker(provider schemas.Provider, config *schemas
 						continue
 					}
 
+					var keySelection string
+					if config != nil {
+						keySelection = config.NetworkConfig.KeySelection
+					}
 					if len(supportedKeys) == 0 {
 						// SkipKeySelection path — keyProvider stays nil, zero Key is used.
 					} else if !canRotate {
@@ -8458,9 +8473,12 @@ func (bifrost *Bifrost) requestWorker(provider schemas.Provider, config *schemas
 						mdl := model
 						keyProvider = func(usedKeyIDs, deadKeyIDs map[string]bool) (schemas.Key, error) {
 							if !deadKeyIDs[fixedKey.ID] {
+								if keyselectors.NeedsStarts(keySelection) {
+									keyselectors.RecordStart(fixedKey.ID)
+								}
 								return fixedKey, nil
 							}
-							return bifrost.pickFromRotatingPool(req.Context, rest, provKey, mdl, usedKeyIDs, deadKeyIDs)
+							return bifrost.pickFromRotatingPool(req.Context, rest, provKey, mdl, usedKeyIDs, deadKeyIDs, keySelection)
 						}
 					} else {
 						// Rotating pool: weighted selection with per-cycle exclusion.
@@ -8469,7 +8487,7 @@ func (bifrost *Bifrost) requestWorker(provider schemas.Provider, config *schemas
 						provKey := provider.GetProviderKey()
 						mdl := model
 						keyProvider = func(usedKeyIDs, deadKeyIDs map[string]bool) (schemas.Key, error) {
-							return bifrost.pickFromRotatingPool(req.Context, pool, provKey, mdl, usedKeyIDs, deadKeyIDs)
+							return bifrost.pickFromRotatingPool(req.Context, pool, provKey, mdl, usedKeyIDs, deadKeyIDs, keySelection)
 						}
 					}
 				}

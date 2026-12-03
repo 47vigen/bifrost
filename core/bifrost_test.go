@@ -10563,3 +10563,119 @@ func TestPreparePassthroughBody(t *testing.T) {
 		t.Errorf("a JSON Body must be left as is, got %q", req.Body)
 	}
 }
+
+func TestPickFromRotatingPoolDefaultSelector(t *testing.T) {
+	pool := []schemas.Key{
+		{ID: "def-k1", Weight: 1},
+		{ID: "def-k2", Weight: 1},
+		{ID: "def-k3", Weight: 1},
+	}
+
+	for _, strategy := range []string{"", "bogus"} {
+		t.Run("strategy="+strategy, func(t *testing.T) {
+			var gotIDs []string
+			var calls int
+			b := &Bifrost{
+				logger: NewDefaultLogger(schemas.LogLevelError),
+				keySelector: func(_ *schemas.BifrostContext, keys []schemas.Key, _ schemas.ModelProvider, _ string) (schemas.Key, error) {
+					calls++
+					gotIDs = make([]string, len(keys))
+					for i, k := range keys {
+						gotIDs[i] = k.ID
+					}
+					return keys[0], nil
+				},
+			}
+
+			used := map[string]bool{"def-k1": true}
+			dead := map[string]bool{"def-k3": true}
+			picked, err := b.pickFromRotatingPool(nil, pool, schemas.OpenAI, "gpt-4o", used, dead, strategy)
+			if err != nil {
+				t.Fatalf("pickFromRotatingPool(%q): %v", strategy, err)
+			}
+			if calls != 1 {
+				t.Fatalf("keySelector calls = %d, want 1", calls)
+			}
+			if len(gotIDs) != 1 || gotIDs[0] != "def-k2" {
+				t.Fatalf("available keys passed to keySelector = %v, want [def-k2]", gotIDs)
+			}
+			if picked.ID != "def-k2" {
+				t.Fatalf("picked key = %q, want def-k2", picked.ID)
+			}
+
+			// Verify no RecordStart was recorded on the default/bogus path: least-used sees
+			// def-k2 and a fresh higher-ID key tied at 0, so it must still pick def-k2 (lower ID).
+			lu, ok := keyselectors.ForStrategy("least-used")
+			if !ok {
+				t.Fatal("ForStrategy(least-used) returned false")
+			}
+			check, err := lu(nil, []schemas.Key{{ID: "def-k2"}, {ID: "def-k9"}}, schemas.OpenAI, "gpt-4o")
+			if err != nil {
+				t.Fatalf("least-used check: %v", err)
+			}
+			if check.ID != "def-k2" {
+				t.Fatalf("def-k2 appears to have recorded a start on strategy %q (least-used picked %q)", strategy, check.ID)
+			}
+		})
+	}
+}
+
+func TestPickFromRotatingPoolStrategy(t *testing.T) {
+	var stubCalls int
+	b := &Bifrost{
+		logger: NewDefaultLogger(schemas.LogLevelError),
+		keySelector: func(_ *schemas.BifrostContext, keys []schemas.Key, _ schemas.ModelProvider, _ string) (schemas.Key, error) {
+			stubCalls++
+			return keys[0], nil
+		},
+	}
+
+	pool := []schemas.Key{
+		{ID: "strat-low", Weight: 1},
+		{ID: "strat-top", Weight: 5},
+	}
+
+	// Priority picks the top-tier key and never invokes the default stub.
+	got, err := b.pickFromRotatingPool(nil, pool, schemas.ModelProvider("test-pick-prio"), "gpt-4o", map[string]bool{}, map[string]bool{}, "priority")
+	if err != nil {
+		t.Fatalf("priority pick: %v", err)
+	}
+	if got.ID != "strat-top" {
+		t.Fatalf("priority pick = %q, want strat-top", got.ID)
+	}
+	if stubCalls != 0 {
+		t.Fatalf("default keySelector stub called %d times, want 0", stubCalls)
+	}
+
+	// When the top-tier key is dead, priority falls through to the next tier.
+	got, err = b.pickFromRotatingPool(nil, pool, schemas.ModelProvider("test-pick-prio"), "gpt-4o", map[string]bool{}, map[string]bool{"strat-top": true}, "priority")
+	if err != nil {
+		t.Fatalf("priority pick with dead top key: %v", err)
+	}
+	if got.ID != "strat-low" {
+		t.Fatalf("priority pick with dead top key = %q, want strat-low", got.ID)
+	}
+	if stubCalls != 0 {
+		t.Fatalf("default keySelector stub called %d times after dead-key fallback, want 0", stubCalls)
+	}
+
+	// least-used records starts on picked keys so consecutive picks spread across keys.
+	luPool := []schemas.Key{
+		{ID: "strat-lu-a", Weight: 1},
+		{ID: "strat-lu-b", Weight: 1},
+	}
+	first, err := b.pickFromRotatingPool(nil, luPool, schemas.ModelProvider("test-pick-lu"), "gpt-4o", map[string]bool{}, map[string]bool{}, "least-used")
+	if err != nil {
+		t.Fatalf("least-used first pick: %v", err)
+	}
+	second, err := b.pickFromRotatingPool(nil, luPool, schemas.ModelProvider("test-pick-lu"), "gpt-4o", map[string]bool{}, map[string]bool{}, "least-used")
+	if err != nil {
+		t.Fatalf("least-used second pick: %v", err)
+	}
+	if first.ID != "strat-lu-a" || second.ID != "strat-lu-b" {
+		t.Fatalf("least-used picks = (%q, %q), want (strat-lu-a, strat-lu-b)", first.ID, second.ID)
+	}
+	if stubCalls != 0 {
+		t.Fatalf("default keySelector stub called %d times, want 0", stubCalls)
+	}
+}

@@ -4040,3 +4040,106 @@ func TestDatasheetOverrideHandlers_RejectInvalidBodies(t *testing.T) {
 		t.Fatalf("entry for unknown model: %d, want 404", missing.Response.StatusCode())
 	}
 }
+
+func TestUpdateProviderKeepsKeySelection(t *testing.T) {
+	SetLogger(&mockLogger{})
+	lib.SetLogger(&mockLogger{})
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	cs, err := configstore.NewConfigStore(ctx, &configstore.Config{
+		Enabled: true,
+		Type:    configstore.ConfigStoreTypeSQLite,
+		Config:  &configstore.SQLiteConfig{Path: filepath.Join(dir, "config.db")},
+	}, bifrost.NewNoOpLogger())
+	if err != nil {
+		t.Fatalf("NewConfigStore: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close(ctx) })
+
+	initialCfg := configstore.ProviderConfig{
+		Keys: []schemas.Key{
+			{ID: "k1", Name: "key-1", Value: *schemas.NewSecretVar("sk-test-1"), Weight: 1},
+		},
+		NetworkConfig:            &schemas.DefaultNetworkConfig,
+		ConcurrencyAndBufferSize: &schemas.DefaultConcurrencyAndBufferSize,
+	}
+	if err := cs.AddProvider(ctx, schemas.OpenAI, initialCfg); err != nil {
+		t.Fatalf("cs.AddProvider: %v", err)
+	}
+
+	store := &lib.Config{
+		ClientConfig: &configstore.ClientConfig{},
+		ConfigStore:  cs,
+		Providers: map[schemas.ModelProvider]configstore.ProviderConfig{
+			schemas.OpenAI: initialCfg,
+		},
+	}
+	client, err := bifrost.Init(ctx, schemas.BifrostConfig{
+		Account: lib.NewBaseAccount(store),
+		Logger:  bifrost.NewDefaultLogger(schemas.LogLevelError),
+	})
+	if err != nil {
+		t.Fatalf("bifrost.Init: %v", err)
+	}
+	t.Cleanup(client.Shutdown)
+	store.SetBifrostClient(client)
+
+	h := &ProviderHandler{
+		client:        client,
+		inMemoryStore: store,
+		dbStore:       cs,
+		modelsManager: &mockModelsManager{},
+	}
+
+	putBody := `{
+		"network_config": {
+			"default_request_timeout_in_seconds": 30,
+			"max_retries": 0,
+			"retry_backoff_initial": 500,
+			"retry_backoff_max": 5000,
+			"key_selection": "least-used"
+		},
+		"concurrency_and_buffer_size": {
+			"concurrency": 10,
+			"buffer_size": 100
+		}
+	}`
+	putCtx := datasheetRequest(fasthttp.MethodPut, "/api/providers/openai", putBody)
+	putCtx.SetUserValue("provider", string(schemas.OpenAI))
+	h.updateProvider(putCtx)
+	if putCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("PUT /api/providers/openai: status %d: %s", putCtx.Response.StatusCode(), putCtx.Response.Body())
+	}
+
+	var putResp ProviderResponse
+	if err := json.Unmarshal(putCtx.Response.Body(), &putResp); err != nil {
+		t.Fatalf("unmarshal PUT response: %v (%s)", err, putCtx.Response.Body())
+	}
+	if putResp.NetworkConfig.KeySelection != "least-used" {
+		t.Fatalf("PUT response key_selection = %q, want %q", putResp.NetworkConfig.KeySelection, "least-used")
+	}
+
+	getCtx := datasheetRequest(fasthttp.MethodGet, "/api/providers/openai", "")
+	getCtx.SetUserValue("provider", string(schemas.OpenAI))
+	h.getProvider(getCtx)
+	if getCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("GET /api/providers/openai: status %d: %s", getCtx.Response.StatusCode(), getCtx.Response.Body())
+	}
+
+	var getResp ProviderResponse
+	if err := json.Unmarshal(getCtx.Response.Body(), &getResp); err != nil {
+		t.Fatalf("unmarshal GET response: %v (%s)", err, getCtx.Response.Body())
+	}
+	if getResp.NetworkConfig.KeySelection != "least-used" {
+		t.Fatalf("GET response key_selection = %q, want %q", getResp.NetworkConfig.KeySelection, "least-used")
+	}
+
+	stored, err := cs.GetProviderConfig(ctx, schemas.OpenAI)
+	if err != nil {
+		t.Fatalf("cs.GetProviderConfig: %v", err)
+	}
+	if stored.NetworkConfig == nil || stored.NetworkConfig.KeySelection != "least-used" {
+		t.Fatalf("config store row NetworkConfig.KeySelection = %#v, want %q", stored.NetworkConfig, "least-used")
+	}
+}
