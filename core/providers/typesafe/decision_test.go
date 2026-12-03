@@ -2391,3 +2391,40 @@ func TestTypesafeMultipartBodyPartNames(t *testing.T) {
 		}
 	}
 }
+
+func TestToBifrostDecisionResponse_UsageCost(t *testing.T) {
+	request := &schemas.BifrostDecisionRequest{Questions: []schemas.DecisionQuestion{
+		{Type: schemas.DecisionTypePredicate, Name: schemas.Ptr("q"), Instructions: schemas.NewDecisionText("ok?")},
+	}}
+	for _, tc := range []struct {
+		name     string
+		usage    string
+		wantNil  bool
+		wantCost float64
+	}{
+		{"positive", `{"input_tokens":10,"output_tokens":0,"cost":0.00042}`, false, 0.00042},
+		{"zero", `{"input_tokens":10,"output_tokens":0,"cost":0}`, false, 0},
+		{"negative", `{"input_tokens":10,"output_tokens":0,"cost":-0.1}`, true, 0},
+		{"absent", `{"input_tokens":10,"output_tokens":0}`, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var native TypesafeDecisionResponse
+			if err := json.Unmarshal([]byte(`{"model":"m","answers":{"q":{"type":"noul","noul":0.5}},"usage":`+tc.usage+`}`), &native); err != nil {
+				t.Fatal(err)
+			}
+			resp, bifrostErr := ToBifrostDecisionResponse(&native, request)
+			if bifrostErr != nil {
+				t.Fatalf("ToBifrostDecisionResponse: %v", bifrostErr.Error.Message)
+			}
+			if tc.wantNil {
+				if resp.Usage.Cost != nil {
+					t.Errorf("Usage.Cost = %+v, want nil", resp.Usage.Cost)
+				}
+				return
+			}
+			if resp.Usage.Cost == nil || !resp.Usage.Cost.ProviderReported || resp.Usage.Cost.TotalCost != tc.wantCost {
+				t.Errorf("Usage.Cost = %+v, want {TotalCost:%v ProviderReported:true}", resp.Usage.Cost, tc.wantCost)
+			}
+		})
+	}
+}

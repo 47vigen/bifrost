@@ -591,3 +591,29 @@ func TestOpenAIDecisionUsageKeepsTokenDetails(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"input_tokens":3,"output_tokens":0,"total_tokens":3}`, string(plain), "absent details are left out")
 }
+
+func TestOpenAIDecisionUsageCost(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		raw      string
+		wantNil  bool
+		wantCost float64
+	}{
+		{"positive", `{"input_tokens":10,"output_tokens":0,"total_tokens":10,"cost":0.0015}`, false, 0.0015},
+		{"zero", `{"input_tokens":10,"output_tokens":0,"total_tokens":10,"cost":0}`, false, 0},
+		{"absent", `{"input_tokens":10,"output_tokens":0,"total_tokens":10}`, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var usage OpenAIDecisionUsage
+			require.NoError(t, json.Unmarshal([]byte(tc.raw), &usage))
+			got := usage.ToBifrostLLMUsage()
+			if tc.wantNil {
+				assert.Nil(t, got.Cost)
+				return
+			}
+			require.NotNil(t, got.Cost)
+			assert.True(t, got.Cost.ProviderReported)
+			assert.Equal(t, tc.wantCost, got.Cost.TotalCost)
+		})
+	}
+}

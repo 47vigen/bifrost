@@ -2400,6 +2400,7 @@ type BifrostCost struct {
 	AdditionalCost        float64                `json:"additional_cost,omitempty"`
 	AdditionalCostDetails *AdditionalCostDetails `json:"additional_cost_details,omitempty"`
 	TotalCost             float64                `json:"total_cost,omitempty"`
+	ProviderReported      bool                   `json:"provider_reported,omitempty"`
 }
 
 // MergeBifrostLLMUsage returns a usage value containing the sum of base and add.
@@ -2816,6 +2817,7 @@ func (bc *BifrostCost) UnmarshalJSON(data []byte) error {
 	var costFloat float64
 	if err := Unmarshal(data, &costFloat); err == nil {
 		bc.TotalCost = costFloat
+		bc.ProviderReported = true
 		return nil
 	}
 
@@ -2906,6 +2908,7 @@ func (bc *BifrostCost) DeepCopy() *BifrostCost {
 		AdditionalCost:        bc.AdditionalCost,
 		AdditionalCostDetails: bc.AdditionalCostDetails.deepCopy(),
 		TotalCost:             bc.TotalCost,
+		ProviderReported:      bc.ProviderReported,
 	}
 }
 
@@ -2966,6 +2969,7 @@ func (bc *BifrostCost) Add(other *BifrostCost) *BifrostCost {
 		AdditionalCost:        bc.AdditionalCost + other.AdditionalCost,
 		AdditionalCostDetails: bc.AdditionalCostDetails.add(other.AdditionalCostDetails),
 		TotalCost:             bc.TotalCost + other.TotalCost,
+		ProviderReported:      bc.ProviderReported || other.ProviderReported,
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -485,6 +486,9 @@ func ToBifrostDecisionResponse(resp *TypesafeDecisionResponse, request *schemas.
 			StateTokensDropped: resp.Usage.StateTokensDropped,
 			Truncated:          resp.Usage.Truncated,
 			TruncatedQuestions: resp.Usage.TruncatedQuestions,
+		}
+		if resp.Usage.Cost != nil && !math.IsNaN(*resp.Usage.Cost) && !math.IsInf(*resp.Usage.Cost, 0) && *resp.Usage.Cost >= 0 {
+			response.Usage.Cost = &schemas.BifrostCost{TotalCost: *resp.Usage.Cost, ProviderReported: true}
 		}
 	}
 	return response, nil

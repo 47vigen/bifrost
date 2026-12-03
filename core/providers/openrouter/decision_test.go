@@ -188,14 +188,17 @@ func TestToBifrostDecisionResponse_CostOnlyWhenBilled(t *testing.T) {
 	request := &schemas.BifrostDecisionRequest{Questions: []schemas.DecisionQuestion{
 		{Type: schemas.DecisionTypePredicate, Name: schemas.Ptr("is_spam"), Instructions: schemas.NewDecisionText("Is this spam?")},
 	}}
-	tests := []struct {
-		name string
-		cost *float64
+	for _, tt := range []struct {
+		name     string
+		cost     *float64
+		wantNil  bool
+		wantCost float64
 	}{
-		{"absent", nil},
-		{"zero", schemas.Ptr(0.0)},
-	}
-	for _, tt := range tests {
+		{"absent", nil, true, 0},
+		{"negative", schemas.Ptr(-0.1), true, 0},
+		{"zero", schemas.Ptr(0.0), false, 0},
+		{"positive", schemas.Ptr(0.0005), false, 0.0005},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var native openrouter.OpenRouterDecisionResponse
 			if err := json.Unmarshal([]byte(`{"model":"typesafe/jev-1.13","answers":{"is_spam":{"type":"noul","noul":0.2}},"usage":{"input_tokens":3,"output_tokens":0}}`), &native); err != nil {
@@ -209,8 +212,14 @@ func TestToBifrostDecisionResponse_CostOnlyWhenBilled(t *testing.T) {
 			if resp.Usage == nil || resp.Usage.PromptTokens != 3 {
 				t.Fatalf("token usage lost: %+v", resp.Usage)
 			}
-			if resp.Usage.Cost != nil {
-				t.Errorf("cost must stay nil so the datasheet prices the request, got %+v", resp.Usage.Cost)
+			if tt.wantNil {
+				if resp.Usage.Cost != nil {
+					t.Errorf("cost must stay nil, got %+v", resp.Usage.Cost)
+				}
+				return
+			}
+			if resp.Usage.Cost == nil || !resp.Usage.Cost.ProviderReported || resp.Usage.Cost.TotalCost != tt.wantCost {
+				t.Errorf("got cost %+v, want {TotalCost:%v ProviderReported:true}", resp.Usage.Cost, tt.wantCost)
 			}
 		})
 	}

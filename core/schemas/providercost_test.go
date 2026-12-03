@@ -202,6 +202,8 @@ func fillDistinct(t *testing.T, v reflect.Value, path string, next *float64) {
 		case reflect.Float64:
 			f.SetFloat(*next)
 			*next++
+		case reflect.Bool:
+			f.SetBool(true)
 		case reflect.Ptr:
 			if f.Type().Elem().Kind() != reflect.Struct {
 				t.Fatalf("%s is a pointer to %s: extend BifrostCost.DeepCopy and this test", name, f.Type().Elem().Kind())
@@ -224,6 +226,8 @@ func assertDeepCopied(t *testing.T, src, dst reflect.Value, path string) {
 		switch sf.Kind() {
 		case reflect.Float64:
 			assert.Equal(t, sf.Float(), df.Float(), "%s was not copied by DeepCopy", name)
+		case reflect.Bool:
+			assert.Equal(t, sf.Bool(), df.Bool(), "%s was not copied by DeepCopy", name)
 		case reflect.Ptr:
 			if !assert.False(t, df.IsNil(), "%s came back nil from DeepCopy", name) {
 				continue
@@ -278,4 +282,25 @@ func TestBifrostLLMUsage_DeepCopyLayaFields(t *testing.T) {
 	assert.Equal(t, 2, *usage.StateTokensDropped)
 	assert.True(t, *usage.Truncated)
 	assert.Equal(t, []string{"q1", "q2"}, usage.TruncatedQuestions)
+}
+
+func TestBifrostCost_UnmarshalJSON_BareFloatSetsProviderReported(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		raw          string
+		wantTotal    float64
+		wantReported bool
+	}{
+		{"bare zero", `0`, 0, true},
+		{"bare positive", `0.0012`, 0.0012, true},
+		{"object unreported", `{"total_cost":0}`, 0, false},
+		{"object reported", `{"provider_reported":true}`, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c BifrostCost
+			require.NoError(t, json.Unmarshal([]byte(tc.raw), &c))
+			assert.Equal(t, tc.wantTotal, c.TotalCost)
+			assert.Equal(t, tc.wantReported, c.ProviderReported)
+		})
+	}
 }

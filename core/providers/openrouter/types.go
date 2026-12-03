@@ -11,10 +11,9 @@ type OpenRouterDecisionRequest struct {
 	User *string `json:"user,omitempty"` // from SafetyIdentifier
 }
 
-// OpenRouterDecisionUsage is Typesafe's usage plus the billed cost in USD.
+// OpenRouterDecisionUsage is Typesafe's usage (which includes optional billed cost in USD).
 type OpenRouterDecisionUsage struct {
 	typesafe.TypesafeUsage
-	Cost *float64 `json:"cost,omitempty"`
 }
 
 // OpenRouterDecisionResponse is the native decisions response shape.

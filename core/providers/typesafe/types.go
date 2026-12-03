@@ -143,8 +143,9 @@ type TypesafeBox struct {
 
 // TypesafeUsage reports token consumption. Typesafe bills input tokens only.
 type TypesafeUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens  int      `json:"input_tokens"`
+	OutputTokens int      `json:"output_tokens"`
+	Cost         *float64 `json:"cost,omitempty"`
 
 	// Laya-specific fields
 	StateTokens        *int     `json:"state_tokens,omitempty"`

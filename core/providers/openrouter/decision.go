@@ -50,8 +50,5 @@ func ToBifrostDecisionResponse(resp *OpenRouterDecisionResponse, request *schema
 		return nil, bifrostErr
 	}
 	bifrostResp.ID = resp.ID
-	if resp.Usage != nil && resp.Usage.Cost != nil && *resp.Usage.Cost > 0 {
-		bifrostResp.Usage.Cost = &schemas.BifrostCost{TotalCost: *resp.Usage.Cost}
-	}
 	return bifrostResp, nil
 }

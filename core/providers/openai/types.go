@@ -353,6 +353,7 @@ type OpenAIDecisionUsage struct {
 	OutputTokens        int                                    `json:"output_tokens"`
 	OutputTokensDetails *schemas.ResponsesResponseOutputTokens `json:"output_tokens_details,omitempty"`
 	TotalTokens         int                                    `json:"total_tokens"`
+	Cost                *schemas.BifrostCost                   `json:"cost,omitempty"`
 
 	// Laya-specific fields
 	StateTokens        *int     `json:"state_tokens,omitempty"`
@@ -373,6 +374,7 @@ func (u *OpenAIDecisionUsage) ToBifrostLLMUsage() *schemas.BifrostLLMUsage {
 		OutputTokens:        u.OutputTokens,
 		OutputTokensDetails: u.OutputTokensDetails,
 		TotalTokens:         u.TotalTokens,
+		Cost:                u.Cost,
 	}).ToBifrostLLMUsage()
 	usage.StateTokens = u.StateTokens
 	usage.StateTokensDropped = u.StateTokensDropped

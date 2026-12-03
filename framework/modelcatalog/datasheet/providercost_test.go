@@ -390,3 +390,28 @@ func TestCalculateCostForUsage_EstimatedUsagePrecedence(t *testing.T) {
 	require.NotNil(t, bd)
 	assert.InDelta(t, 0.0125, bd.TotalCost, 1e-12)
 }
+
+func TestCalculateCost_ProviderReportedZeroShortCircuitsCatalog(t *testing.T) {
+	s := providerCostTestStore()
+	usage := &schemas.BifrostLLMUsage{
+		PromptTokens:     1000,
+		CompletionTokens: 500,
+		TotalTokens:      1500,
+		Cost:             &schemas.BifrostCost{TotalCost: 0, ProviderReported: true},
+	}
+	bd := s.CalculateCostBreakdown(makeChatResponse(schemas.OpenAI, "gpt-4o", usage), nil)
+	require.NotNil(t, bd)
+	assert.True(t, bd.ProviderReported)
+	assert.Equal(t, 0.0, bd.TotalCost)
+
+	// Without ProviderReported, a zero BifrostCost falls through to catalog pricing.
+	usageUnreported := &schemas.BifrostLLMUsage{
+		PromptTokens:     1000,
+		CompletionTokens: 500,
+		TotalTokens:      1500,
+		Cost:             &schemas.BifrostCost{TotalCost: 0},
+	}
+	bd = s.CalculateCostBreakdown(makeChatResponse(schemas.OpenAI, "gpt-4o", usageUnreported), nil)
+	require.NotNil(t, bd)
+	assert.InDelta(t, 0.0125, bd.TotalCost, 1e-12)
+}

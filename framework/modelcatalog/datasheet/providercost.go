@@ -43,5 +43,5 @@ func (s *Store) IsProviderCostIgnored(provider schemas.ModelProvider) bool {
 
 // providerCostUsable reports whether a provider-reported cost should short-circuit catalog pricing.
 func (s *Store) providerCostUsable(cost *schemas.BifrostCost, provider schemas.ModelProvider) bool {
-	return cost != nil && cost.TotalCost > 0 && !s.IsProviderCostIgnored(provider)
+	return cost != nil && (cost.TotalCost > 0 || (cost.ProviderReported && cost.TotalCost >= 0)) && !s.IsProviderCostIgnored(provider)
 }
